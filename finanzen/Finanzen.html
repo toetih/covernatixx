@@ -2925,6 +2925,7 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
       (isCur ? '' : '<button class="btn small ghost" data-ovm="' + nextM + '" title="Nächster Monat">›</button><button class="btn small" data-ovm="' + mk + '">aktueller Monat</button>') + '</h2><a class="btn small" href="#auswertung">Auswertung</a></div><div class="card-body">' +
       monthSplitBars(mb) + '<hr class="sep"><div class="bold mb">Einnahmen</div>' + incomeList(mb, om) + '<hr class="sep"><div class="bold mb">Ausgaben</div>' + expenseBars(rep, om, mb) + '</div></div>';
     html += '</div>';
+    html += budgetCard(mb, om, isCur, t);
 
     html += '<div class="grid two" style="margin-top:16px">';
     // Nächste 30 Tage
@@ -3176,6 +3177,47 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
     if (keys.length < 2) return '';
     keys.sort(function (a, b) { return by[b].v - by[a].v; });
     return '<div class="ov-hist">' + keys.map(function (k) { var c = cat(k); return '<span>' + esc(c && c.parentId ? c.name : 'direkt') + ' <b>' + esc(C.formatMoney(by[k].v)) + '</b>' + (by[k].f ? ' <span class="small" style="color:var(--series-2)">fix ' + esc(C.formatMoney(by[k].f)) + '</span>' : '') + '</span>'; }).join('') + '</div>';
+  }
+
+  /** Budgets des Monats (Haushaltssicht, egal über welches Konto/Karte bezahlt): verbraucht, Rest, Rest pro Tag. */
+  function budgetCard(mb, mk, isCur, today) {
+    var s = App.state;
+    // Kategorien mit eigenem Budget; Hauptkategorie nur, wenn keine ihrer Unterkategorien ein Budget hat
+    var list = s.categories.filter(function (c) {
+      return c.type === 'expense' && c.budget && (c.parentId || !s.categories.some(function (x) { return x.parentId === c.id && x.budget; }));
+    });
+    if (!list.length) return '';
+    function spent(b, c) {
+      var v = 0;
+      Object.keys(b.byMain).forEach(function (mid) {
+        b.byMain[mid].items.forEach(function (it) {
+          if (it.planned) return;
+          if (c.parentId ? it.categoryId === c.id : mid === c.id) v += it.amount;
+        });
+      });
+      return v;
+    }
+    var daysLeft = 0;
+    if (isCur) daysLeft = Math.round((new Date(C.endOfMonth(mk + '-01')) - new Date(today)) / 864e5) + 1;
+    var rows = list.map(function (c) {
+      var v = spent(mb, c), avg = 0;
+      (mb.hist || []).forEach(function (h) { avg += spent(h.b, c) / mb.hist.length; });
+      return { c: c, v: v, avg: Math.round(avg), pct: v / c.budget };
+    }).sort(function (a, b) { return b.pct - a.pct; });
+    var totB = 0, totV = 0;
+    rows.forEach(function (r) { totB += r.c.budget; totV += r.v; });
+    var body = rows.map(function (r) {
+      var rest = r.c.budget - r.v, over = rest < 0, warn = !over && r.pct >= 0.85;
+      var color = over ? 'var(--neg)' : warn ? 'var(--warn, #d99a1e)' : 'var(--pos, var(--series-1))';
+      var sub = over ? 'über Budget: ' + C.formatMoney(-rest) : 'noch ' + C.formatMoney(rest) + (daysLeft && rest > 0 ? ' · ' + C.formatMoney(Math.floor(rest / daysLeft)) + ' pro Tag' : '');
+      return '<div class="bar-row" title="' + esc(C.formatMoney(r.v) + ' von ' + C.formatMoney(r.c.budget) + ' · Ø 6 Monate ' + C.formatMoney(r.avg)) + '"><span class="name"><span class="cat-dot" style="background:' + esc(r.c.color) + '"></span>' + esc(r.c.name) + '</span>' +
+        '<span class="bar-track"><span class="bar-fill" style="display:block;width:' + Math.min(100, r.pct * 100).toFixed(1) + '%;background:' + color + '"></span>' +
+        (r.avg ? '<span class="bar-avg" style="left:' + Math.min(100, r.avg / r.c.budget * 100).toFixed(1) + '%" title="Ø 6 Monate ' + esc(C.formatMoney(r.avg)) + '"></span>' : '') + '</span>' +
+        '<span class="val">' + esc(C.formatMoney(r.v)) + '<div class="small muted">von ' + esc(C.formatMoney(r.c.budget)) + '</div></span></div>' +
+        '<div class="help" style="margin:-4px 0 4px 170px;' + (over ? 'color:var(--neg)' : '') + '">' + esc(sub) + (r.avg ? ' · Ø bisher ' + esc(C.formatMoney(r.avg)) : '') + '</div>';
+    }).join('');
+    return '<div class="card" style="margin-top:16px"><div class="card-head"><h2>Budgets ' + esc(C.formatMonth(mk, true)) + '</h2><span class="help">' + esc(C.formatMoney(totV) + ' von ' + C.formatMoney(totB)) + (isCur && daysLeft ? ' · noch ' + daysLeft + ' Tage' : '') + ' · alle Konten und Karten</span><a class="btn small" href="#kategorien">Budgets ändern</a></div>' +
+      '<div class="card-body"><div class="bars">' + body + '</div><div class="help mt">Strich = Ø der letzten 6 Monate. Zählt alles, egal ob per Amex, Giro oder PayPal bezahlt.</div></div></div>';
   }
 
   /** Budget einer Hauptkategorie: eigenes Budget oder Summe der Unterkategorie-Budgets. */

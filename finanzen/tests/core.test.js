@@ -626,3 +626,12 @@ test('Regel mit Betragsgrenze: Tankstelle bis 15 € = Café, darüber Kraftstof
   assert.equal(C.applyRules(rules, 'JET', '', -5112), 'fuel');
   assert.equal(C.applyRules(rules, 'JET', ''), 'fuel');   // Betrag unbekannt → Betragsregel greift nicht
 });
+
+test('Ballonfinanzierung: Schlussrate im Fälligkeitsmonat', () => {
+  const s = C.loanSchedule({ debt: 2924500, rate: 3.92, payment: 14077, firstDate: '2024-12-07', anchorDay: 7, balloonDate: '2028-11-13' });
+  assert.strictEqual(s.rows.length, 48);
+  assert.strictEqual(s.payoffDate, '2028-11-13');
+  assert.ok(s.balloon && Math.abs(s.balloon.amount - 2703907) < 500, 'Schlussrate ≈ 27.039 €: ' + (s.balloon && s.balloon.amount));
+  const total = s.rows.reduce((a, r) => a + r.interest + r.principal, 0);
+  assert.ok(Math.abs(total - 3365389) < 500, 'Gesamtbetrag ≈ 33.653,89 €: ' + total);
+});

@@ -1879,10 +1879,11 @@
     var fixedDays = cfg.fixedUntil ? C.diffDays(t, cfg.fixedUntil) : null;
     h += '<div class="card-body"><div class="kpis">' +
       kpi('Restschuld', money(st.debt), st.repaidShare != null ? C.formatPercent(st.repaidShare).replace('+', '') + ' von ' + esc(C.formatMoney(cfg.amount)) + ' getilgt' : '') +
-      kpi('Sollzins', esc(pct(cfg.rate || 0)), cfg.fixedUntil ? 'gebunden bis ' + C.formatDate(cfg.fixedUntil) : 'keine Zinsbindung hinterlegt') +
+      kpi('Sollzins', esc(pct(cfg.rate || 0)), cfg.fixedUntil ? 'gebunden bis ' + C.formatDate(cfg.fixedUntil) : (cfg.balloonDate ? 'fest bis zur Schlussrate' : 'keine Zinsbindung hinterlegt')) +
       kpi('Monatsrate', rule ? money(Math.abs(rule.amount)) : '–', rule && sched.rows[0] ? 'davon Tilgung ' + esc(C.formatMoney(sched.rows[0].principal)) : '') +
-      kpi('Schuldenfrei', sched.neverEnds ? '<span class="neg">nie</span>' : esc(monthYear(sched.payoffDate)), sched.neverEnds ? 'Rate deckt die Zinsen nicht' : (sched.payoffDate ? 'in ' + esc(duration(t, sched.payoffDate)) + ' (bei gleichem Zins)' : '')) +
-      (cfg.fixedUntil ? kpi('Restschuld Ende Zinsbindung', fixedDays < 0 ? '<span class="muted">abgelaufen</span>' : money(st.restAtFixedEnd), fixedDays < 0 ? 'Zinssatz aktualisieren (Bearbeiten)' : 'in ' + esc(duration(t, cfg.fixedUntil))) : '') +
+      kpi('Schuldenfrei', sched.neverEnds ? '<span class="neg">nie</span>' : esc(monthYear(sched.payoffDate)), sched.neverEnds ? 'Rate deckt die Zinsen nicht' : (sched.payoffDate ? 'in ' + esc(duration(t, sched.payoffDate)) + (sched.balloon ? ' – mit Schlussrate' : ' (bei gleichem Zins)') : '')) +
+      (sched.balloon ? kpi('Schlussrate', '<span class="neg">' + esc(C.formatMoney(sched.balloon.amount)) + '</span>', 'fällig am ' + esc(C.formatDate(sched.balloon.date)) + ' · in ' + esc(duration(t, sched.balloon.date))) : '') +
+      (cfg.fixedUntil && !sched.balloon ? kpi('Restschuld Ende Zinsbindung', fixedDays < 0 ? '<span class="muted">abgelaufen</span>' : money(st.restAtFixedEnd), fixedDays < 0 ? 'Zinssatz aktualisieren (Bearbeiten)' : 'in ' + esc(duration(t, cfg.fixedUntil))) : '') +
       kpi('Zinsen ' + t.slice(0, 4), money(st.interestYear), 'bisher gesamt erfasst ' + esc(C.formatMoney(st.interestTotal))) +
       '</div>';
     if (st.repaidShare != null) {
@@ -1969,6 +1970,8 @@
       '<label>Nächste Rate am</label><input type="date" name="nextDate" value="' + esc(rule && rule.active ? rule.nextDate : defaultNext) + '">' +
       '<label>Abbuchung von</label><select name="payFrom">' + App.accountOptions(rule ? rule.accountId : App.ui.quick.accountId, { filter: cashFilter }) + '</select>' +
       '<label>Zinsbindung bis</label><input type="date" name="fixedUntil" value="' + esc(cfg.fixedUntil || '') + '">' +
+      '<label>Schlussrate fällig am</label><input type="date" name="balloonDate" value="' + esc(cfg.balloonDate || '') + '">' +
+      '<span></span><div class="hint">Nur bei Ballon-/Drei-Wege-Finanzierung (z. B. Auto): dann ist die gesamte Restschuld an diesem Tag fällig.</div>' +
       '<label>Sondertilgung erlaubt</label><div class="row"><input type="text" class="amount" name="stPct" value="' + (cfg.sondertilgungPct ? esc(C.formatNumber(cfg.sondertilgungPct, 2)) : '') + '" placeholder="z. B. 5" style="width:80px"> % vom Darlehensbetrag pro Jahr</div>' +
       '<label>Zinsen buchen auf</label><select name="interestCat">' + App.categoryOptions(cfg.interestCategoryId || '', { type: 'expense', empty: isNew ? '＋ Kategorie „Kreditzinsen“ anlegen' : '– keine Kategorie –' }) + '</select>' +
       '<label>Immobilie</label><select name="property"><option value="">– keine –</option>' + props.map(function (p) { return '<option value="' + p.id + '"' + (cfg.propertyAccountId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '<option value="__new">＋ Immobilie als Vermögenswert anlegen …</option></select>' +
@@ -2013,7 +2016,7 @@
           loanAcc.name = name;
           loanAcc.group = f.group.value.trim();
           loanAcc.loan = Object.assign({}, loanAcc.loan || {}, {
-            lender: f.lender.value.trim(), rate: rate, amount: amount || (isNew ? debt : 0), fixedUntil: f.fixedUntil.value || null,
+            lender: f.lender.value.trim(), rate: rate, amount: amount || (isNew ? debt : 0), fixedUntil: f.fixedUntil.value || null, balloonDate: f.balloonDate.value || null,
             sondertilgungPct: isNaN(stPct) ? 0 : stPct, interestCategoryId: catId, propertyAccountId: propId
           });
           if (isNew) st.accounts.push(loanAcc);

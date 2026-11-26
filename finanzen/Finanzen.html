@@ -796,7 +796,7 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
   /**
    * Tilgungsplan ab einer Restschuld.
    * opts: { debt (Cent), rate (% p.a.), payment (Cent/Monat), firstDate, anchorDay,
-   *         extra (Cent Sondertilgung je Jahr), extraMonth (1–12), rateAfter, fixedUntil, maxMonths }
+   *         extra (Cent Sondertilgung je Jahr), extraMonth (1–12), rateAfter, fixedUntil, balloonDate, maxMonths }
    * Rückgabe: { rows: [{date, interest, principal, extra, rest}], payoffDate, totalInterest, restAt(date) }
    */
   function loanSchedule(opts) {
@@ -807,10 +807,18 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
     var max = opts.maxMonths || 720;
     var totalInterest = 0;
     var rule = { unit: 'month', interval: 1, anchorDay: anchor };
-    var neverEnds = false;
+    var neverEnds = false, balloon = null;
     for (var i = 0; i < max && rest > 0; i++) {
       var rate = opts.fixedUntil && opts.rateAfter != null && date > opts.fixedUntil ? opts.rateAfter : opts.rate;
       var interest = Math.round(rest * rate / 1200);
+      // Ballonfinanzierung: im Monat der Schlussrate wird die gesamte Restschuld fällig
+      if (opts.balloonDate && date.slice(0, 7) >= opts.balloonDate.slice(0, 7)) {
+        balloon = { date: opts.balloonDate, amount: rest + interest };
+        totalInterest += interest;
+        rows.push({ date: opts.balloonDate, interest: interest, principal: rest, extra: 0, rest: 0, balloon: true });
+        rest = 0;
+        break;
+      }
       if (opts.payment <= interest) { neverEnds = true; break; }
       var pay = Math.min(opts.payment, rest + interest);
       var principal = pay - interest;
@@ -829,6 +837,7 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
       rows: rows,
       payoffDate: last && last.rest <= 0 ? last.date : null,
       neverEnds: neverEnds,
+      balloon: balloon,
       totalInterest: totalInterest,
       restAt: function (iso) {
         var r = opts.debt || 0;
@@ -875,7 +884,8 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
       debt: debt, rate: cfg.rate || 0, payment: active ? Math.abs(rule.amount) : 0,
       firstDate: active ? rule.nextDate : addMonths(today, 1), anchorDay: active ? rule.anchorDay : null,
       extra: opts.extra || 0, extraMonth: opts.extraMonth || 12,
-      fixedUntil: cfg.fixedUntil || null, rateAfter: opts.rateAfter != null ? opts.rateAfter : null
+      fixedUntil: cfg.fixedUntil || null, rateAfter: opts.rateAfter != null ? opts.rateAfter : null,
+      balloonDate: cfg.balloonDate || null
     });
     return {
       account: la, config: cfg, rule: rule, debt: debt,
@@ -5909,10 +5919,11 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
     var fixedDays = cfg.fixedUntil ? C.diffDays(t, cfg.fixedUntil) : null;
     h += '<div class="card-body"><div class="kpis">' +
       kpi('Restschuld', money(st.debt), st.repaidShare != null ? C.formatPercent(st.repaidShare).replace('+', '') + ' von ' + esc(C.formatMoney(cfg.amount)) + ' getilgt' : '') +
-      kpi('Sollzins', esc(pct(cfg.rate || 0)), cfg.fixedUntil ? 'gebunden bis ' + C.formatDate(cfg.fixedUntil) : 'keine Zinsbindung hinterlegt') +
+      kpi('Sollzins', esc(pct(cfg.rate || 0)), cfg.fixedUntil ? 'gebunden bis ' + C.formatDate(cfg.fixedUntil) : (cfg.balloonDate ? 'fest bis zur Schlussrate' : 'keine Zinsbindung hinterlegt')) +
       kpi('Monatsrate', rule ? money(Math.abs(rule.amount)) : '–', rule && sched.rows[0] ? 'davon Tilgung ' + esc(C.formatMoney(sched.rows[0].principal)) : '') +
-      kpi('Schuldenfrei', sched.neverEnds ? '<span class="neg">nie</span>' : esc(monthYear(sched.payoffDate)), sched.neverEnds ? 'Rate deckt die Zinsen nicht' : (sched.payoffDate ? 'in ' + esc(duration(t, sched.payoffDate)) + ' (bei gleichem Zins)' : '')) +
-      (cfg.fixedUntil ? kpi('Restschuld Ende Zinsbindung', fixedDays < 0 ? '<span class="muted">abgelaufen</span>' : money(st.restAtFixedEnd), fixedDays < 0 ? 'Zinssatz aktualisieren (Bearbeiten)' : 'in ' + esc(duration(t, cfg.fixedUntil))) : '') +
+      kpi('Schuldenfrei', sched.neverEnds ? '<span class="neg">nie</span>' : esc(monthYear(sched.payoffDate)), sched.neverEnds ? 'Rate deckt die Zinsen nicht' : (sched.payoffDate ? 'in ' + esc(duration(t, sched.payoffDate)) + (sched.balloon ? ' – mit Schlussrate' : ' (bei gleichem Zins)') : '')) +
+      (sched.balloon ? kpi('Schlussrate', '<span class="neg">' + esc(C.formatMoney(sched.balloon.amount)) + '</span>', 'fällig am ' + esc(C.formatDate(sched.balloon.date)) + ' · in ' + esc(duration(t, sched.balloon.date))) : '') +
+      (cfg.fixedUntil && !sched.balloon ? kpi('Restschuld Ende Zinsbindung', fixedDays < 0 ? '<span class="muted">abgelaufen</span>' : money(st.restAtFixedEnd), fixedDays < 0 ? 'Zinssatz aktualisieren (Bearbeiten)' : 'in ' + esc(duration(t, cfg.fixedUntil))) : '') +
       kpi('Zinsen ' + t.slice(0, 4), money(st.interestYear), 'bisher gesamt erfasst ' + esc(C.formatMoney(st.interestTotal))) +
       '</div>';
     if (st.repaidShare != null) {
@@ -5999,6 +6010,8 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
       '<label>Nächste Rate am</label><input type="date" name="nextDate" value="' + esc(rule && rule.active ? rule.nextDate : defaultNext) + '">' +
       '<label>Abbuchung von</label><select name="payFrom">' + App.accountOptions(rule ? rule.accountId : App.ui.quick.accountId, { filter: cashFilter }) + '</select>' +
       '<label>Zinsbindung bis</label><input type="date" name="fixedUntil" value="' + esc(cfg.fixedUntil || '') + '">' +
+      '<label>Schlussrate fällig am</label><input type="date" name="balloonDate" value="' + esc(cfg.balloonDate || '') + '">' +
+      '<span></span><div class="hint">Nur bei Ballon-/Drei-Wege-Finanzierung (z. B. Auto): dann ist die gesamte Restschuld an diesem Tag fällig.</div>' +
       '<label>Sondertilgung erlaubt</label><div class="row"><input type="text" class="amount" name="stPct" value="' + (cfg.sondertilgungPct ? esc(C.formatNumber(cfg.sondertilgungPct, 2)) : '') + '" placeholder="z. B. 5" style="width:80px"> % vom Darlehensbetrag pro Jahr</div>' +
       '<label>Zinsen buchen auf</label><select name="interestCat">' + App.categoryOptions(cfg.interestCategoryId || '', { type: 'expense', empty: isNew ? '＋ Kategorie „Kreditzinsen“ anlegen' : '– keine Kategorie –' }) + '</select>' +
       '<label>Immobilie</label><select name="property"><option value="">– keine –</option>' + props.map(function (p) { return '<option value="' + p.id + '"' + (cfg.propertyAccountId === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '<option value="__new">＋ Immobilie als Vermögenswert anlegen …</option></select>' +
@@ -6043,7 +6056,7 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
           loanAcc.name = name;
           loanAcc.group = f.group.value.trim();
           loanAcc.loan = Object.assign({}, loanAcc.loan || {}, {
-            lender: f.lender.value.trim(), rate: rate, amount: amount || (isNew ? debt : 0), fixedUntil: f.fixedUntil.value || null,
+            lender: f.lender.value.trim(), rate: rate, amount: amount || (isNew ? debt : 0), fixedUntil: f.fixedUntil.value || null, balloonDate: f.balloonDate.value || null,
             sondertilgungPct: isNaN(stPct) ? 0 : stPct, interestCategoryId: catId, propertyAccountId: propId
           });
           if (isNew) st.accounts.push(loanAcc);

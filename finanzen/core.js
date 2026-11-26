@@ -414,7 +414,7 @@
   /**
    * Tilgungsplan ab einer Restschuld.
    * opts: { debt (Cent), rate (% p.a.), payment (Cent/Monat), firstDate, anchorDay,
-   *         extra (Cent Sondertilgung je Jahr), extraMonth (1–12), rateAfter, fixedUntil, maxMonths }
+   *         extra (Cent Sondertilgung je Jahr), extraMonth (1–12), rateAfter, fixedUntil, balloonDate, maxMonths }
    * Rückgabe: { rows: [{date, interest, principal, extra, rest}], payoffDate, totalInterest, restAt(date) }
    */
   function loanSchedule(opts) {
@@ -425,10 +425,18 @@
     var max = opts.maxMonths || 720;
     var totalInterest = 0;
     var rule = { unit: 'month', interval: 1, anchorDay: anchor };
-    var neverEnds = false;
+    var neverEnds = false, balloon = null;
     for (var i = 0; i < max && rest > 0; i++) {
       var rate = opts.fixedUntil && opts.rateAfter != null && date > opts.fixedUntil ? opts.rateAfter : opts.rate;
       var interest = Math.round(rest * rate / 1200);
+      // Ballonfinanzierung: im Monat der Schlussrate wird die gesamte Restschuld fällig
+      if (opts.balloonDate && date.slice(0, 7) >= opts.balloonDate.slice(0, 7)) {
+        balloon = { date: opts.balloonDate, amount: rest + interest };
+        totalInterest += interest;
+        rows.push({ date: opts.balloonDate, interest: interest, principal: rest, extra: 0, rest: 0, balloon: true });
+        rest = 0;
+        break;
+      }
       if (opts.payment <= interest) { neverEnds = true; break; }
       var pay = Math.min(opts.payment, rest + interest);
       var principal = pay - interest;
@@ -447,6 +455,7 @@
       rows: rows,
       payoffDate: last && last.rest <= 0 ? last.date : null,
       neverEnds: neverEnds,
+      balloon: balloon,
       totalInterest: totalInterest,
       restAt: function (iso) {
         var r = opts.debt || 0;
@@ -493,7 +502,8 @@
       debt: debt, rate: cfg.rate || 0, payment: active ? Math.abs(rule.amount) : 0,
       firstDate: active ? rule.nextDate : addMonths(today, 1), anchorDay: active ? rule.anchorDay : null,
       extra: opts.extra || 0, extraMonth: opts.extraMonth || 12,
-      fixedUntil: cfg.fixedUntil || null, rateAfter: opts.rateAfter != null ? opts.rateAfter : null
+      fixedUntil: cfg.fixedUntil || null, rateAfter: opts.rateAfter != null ? opts.rateAfter : null,
+      balloonDate: cfg.balloonDate || null
     });
     return {
       account: la, config: cfg, rule: rule, debt: debt,

@@ -48,4 +48,8 @@ Tipp: In Chrome/Edge über Menü › „Streamen, speichern und teilen“ › �
 - `store.js`: Speicherung (IndexedDB, optional JSON-Datei über die File System Access API).
 - `app.js`, `views.js`: Oberfläche. `style.css`: Design (hell/dunkel).
 - `Finanzen.html`: automatisch gebaute Einzeldatei, nach Code-Änderungen neu erzeugen mit `node finanzen/tools/bundle.js`.
+- Finanzguru-Export nachziehen (nur neue Buchungen, Abgleich der Kontostände):
+  `python3 -I finanzen/tools/xlsx2rows.py Export.xlsx rows.json` und danach
+  `node finanzen/tools/finanzguru-sync.js finanzen.json rows.json neu.json [JJJJ-MM-TT] [bericht.json]`.
+  Daten bleiben lokal – nie ins Repository legen.
 - Tests: `node --test finanzen/tests/*.test.js`

@@ -51,5 +51,6 @@ Tipp: In Chrome/Edge über Menü › „Streamen, speichern und teilen“ › �
 - Finanzguru-Export nachziehen (nur neue Buchungen, Abgleich der Kontostände):
   `python3 -I finanzen/tools/xlsx2rows.py Export.xlsx rows.json` und danach
   `node finanzen/tools/finanzguru-sync.js finanzen.json rows.json neu.json [JJJJ-MM-TT] [bericht.json]`.
+  Kontist-CSV vorher umwandeln: `python3 -I finanzen/tools/kontist2rows.py transactions.csv <Kontist-IBAN> rows.json`.
   Daten bleiben lokal – nie ins Repository legen.
 - Tests: `node --test finanzen/tests/*.test.js`

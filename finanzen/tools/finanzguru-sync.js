@@ -70,12 +70,15 @@ const paypal = state.accounts.find(a => /paypal/i.test(a.name));
 const paypalKey = paypal ? Object.keys(accOf).find(k => accOf[k] === paypal.id) : null;
 const separate = a => !!(a.outsideHousehold || a.kids);   // Gegenbuchung bleibt Ausgabe/ausgeblendet statt Umbuchung
 
-// letzter Import je Konto
+// letzter Import je Konto: gespeicherter Stand (meta.importCursor) oder – bei älteren Daten – jüngste importierte Buchung
+state.meta = state.meta || {};
+const cursor = state.meta.importCursor || (state.meta.importCursor = {});
 const lastImport = {};
 state.transactions.forEach(t => {
   if (!(t.imported && t.extId)) return;
   if (!lastImport[t.accountId] || t.date > lastImport[t.accountId]) lastImport[t.accountId] = t.date;
 });
+Object.keys(cursor).forEach(a => { lastImport[a] = cursor[a]; });
 
 // ---------------------------------------------------------------- neue Zeilen
 // Finanzguru trägt Buchungen manchmal mit früherem Datum nach → 10 Tage vor dem letzten Import mit prüfen
@@ -153,6 +156,7 @@ const label = e => [e.date, acc(e.accountId).name, e.payee, e.amount / 100];
 const consumeTwin = (e, idx, otherId) => {
   const j = entries.findIndex((x, k) => k !== idx && !consumed.has(k) && x.accountId === otherId && x.amount === -e.amount && days(x.date, e.date) <= 4);
   if (j >= 0) consumed.add(j);
+  return j >= 0;
 };
 const finish = (e, idx, tx, how) => {
   if (tx.counterAccountId) {
@@ -166,7 +170,12 @@ const finish = (e, idx, tx, how) => {
       report.created.push(label(e).concat('Gegenbuchung vorhanden → zur Umbuchung gemacht'));
       return;
     }
-    consumeTwin(e, idx, otherId);
+    // Gegenkonto hat für diesen Tag schon Bankdaten, aber keine passende Gegenbuchung → nicht auf fremdem Konto buchen
+    if (!consumeTwin(e, idx, otherId) && lastImport[otherId] && lastImport[otherId] >= e.date) {
+      Object.assign(tx, { accountId: e.accountId, counterAccountId: null, amount: e.amount, categoryId: null,
+        excludeFromReports: true, excludeLabel: 'Umbuchung (Gegenbuchung fehlt)' });
+      how = 'ausgeblendet: Gegenbuchung fehlt bei ' + acc(otherId).name;
+    }
   }
   if (!tx.counterAccountId && !tx.nextMonth && C.nextMonthRuleFor(state, tx.payee, tx.date, tx.amount, tx.categoryId)) tx.nextMonth = true;
   if (!tx.recurringId) delete tx.recurringId;
@@ -255,6 +264,16 @@ open.forEach(idx => {
     }
   }
 
+  // Rücklastschrift einer Umbuchung (z. B. Kartenabrechnung mangels Deckung zurück): ebenfalls Umbuchung, Richtung umgekehrt
+  if (e.amount > 0) {
+    const orig = state.transactions.find(t => t.counterAccountId && t.accountId === e.accountId && t.amount === -e.amount && t.date <= e.date && days(t.date, e.date) <= 14 &&
+      !state.transactions.some(u => u !== t && u.accountId === t.counterAccountId && u.counterAccountId === e.accountId && u.amount === -e.amount && days(u.date, e.date) <= 14));
+    if (orig) {
+      C.toTransfer(tx, orig.counterAccountId);
+      return finish(e, idx, tx, 'Rücklastschrift (Umbuchung zurück)');
+    }
+  }
+
   // Privatentnahme aus dem Geschäftskonto (dessen Daten fehlen): Umbuchung vom Geschäftskonto
   if (e.amount > 0 && /privatentn/i.test(e.note) && bizGiro.length === 1) {
     C.toTransfer(tx, bizGiro[0].id);
@@ -269,7 +288,15 @@ open.forEach(idx => {
   const hAmt = h ? Math.abs(effect(h, e.accountId)) : 0;
   const similar = hUsable && hAmt && Math.abs(e.amount) >= hAmt * 0.4 && Math.abs(e.amount) <= hAmt * 2.5;
   const fromHist = () => {
-    if (hOther && !(paypal && hOther === paypal.id)) { C.toTransfer(tx, hOther); how = 'Umbuchung (wie zuletzt)'; return; }
+    if (hOther && !(paypal && hOther === paypal.id)) {
+      // IBAN zeigt auf ein anderes (z. B. nicht erfasstes Unter-)Konto → nicht blind wie zuletzt umbuchen
+      // (nur bei Bankkonten mit bekannter IBAN – Kartenabrechnungen laufen über die IBAN des Kartenanbieters)
+      if (e.iban && acc(hOther).iban && ibanToAcc[e.iban] !== hOther) {
+        if (!ibanToAcc[e.iban]) { tx.excludeFromReports = true; tx.excludeLabel = 'Umbuchung (nicht erfasstes Konto)'; how = 'ausgeblendet (Unterkonto)'; }
+        return;
+      }
+      C.toTransfer(tx, hOther); how = 'Umbuchung (wie zuletzt)'; return;
+    }
     if (hOther) return;   // PayPal-Aufladung ohne sichtbaren Einkauf: Einkauf an der Geldquelle → Regeln
     tx.categoryId = h.categoryId || null;
     if (h.excludeFromReports) { tx.excludeFromReports = true; tx.excludeLabel = h.excludeLabel; }
@@ -282,6 +309,8 @@ open.forEach(idx => {
   if (!how && hUsable) fromHist();
   if (!how && !tx.categoryId) { const sc = C.suggestCategory(state, e.payee); if (sc && (C.findById(state.categories, sc) || {}).type === (e.amount < 0 ? 'expense' : 'income')) { tx.categoryId = sc; how = 'Vorschlag'; } }
   if (h && hkey(h.payee) === hkey(e.payee)) tx.tags = KEEP_TAGS(h.tags);
+  // Einnahme-Kategorie passt nie zu einer Ausgabe (Erstattungen in Ausgaben-Kategorien sind dagegen in Ordnung)
+  if (tx.categoryId && e.amount < 0 && (C.findById(state.categories, tx.categoryId) || {}).type === 'income') { tx.categoryId = null; how = ''; }
 
   // Umbuchung zwischen eigenen Konten (IBAN), wenn noch nichts anderes greift
   const other = ibanToAcc[e.iban];
@@ -303,7 +332,13 @@ keys.forEach(k => {
   report.balances.push({ konto: acc(a).name, stichtag: r[F.date], bank: bank / 100, app: app / 100, differenz: (app - bank) / 100 });
 });
 
-state.meta = state.meta || {};
+// Importstand je Konto merken (jüngste Bankzeile bis heute)
+keys.forEach(k => {
+  const a = accOf[k];
+  if (!a) return;
+  const d = rows.filter(x => x[F.acc] === k && x[F.date] <= TODAY).reduce((m, x) => x[F.date] > m ? x[F.date] : m, '');
+  if (d && (!cursor[a] || d > cursor[a])) cursor[a] = d;
+});
 state.meta.savedAt = new Date().toISOString();
 state.meta.finanzguruImport = TODAY;
 fs.writeFileSync(outFile, JSON.stringify(state));

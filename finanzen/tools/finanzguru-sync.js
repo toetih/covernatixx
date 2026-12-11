@@ -14,7 +14,8 @@
  *    (Kategorie, Umbuchung, Ausblendung, Tags) – Regeln mit Betragsgrenzen haben Vorrang.
  *  - PayPal: „Automatische Aufladung“ und über PayPal bezahlte Einkäufe, deren Geldquelle (Bank/Karte)
  *    im Export steht, werden nur einmal gezählt – an der Geldquelle.
- *  - Vorgemerkte Kartenzahlungen, die Finanzguru doppelt liefert (gleicher Betrag, gleicher Belegtag), fallen weg.
+ *  - Vorgemerkte Kartenzahlungen, die Finanzguru doppelt liefert (gleicher Betrag, gleicher Belegtag), fallen weg;
+ *    Zeilen mit Datum nach dem Importtag gelten als vorgemerkt und werden beim nächsten Import durch die gebuchte ersetzt.
  * Ausgabe: neuer Datenstand + Bericht (neue Buchungen, Abgleich der Kontostände mit der Bank).
  */
 'use strict';
@@ -112,6 +113,20 @@ const cardDay = n => { const m = /(?:Datum|KAUFUMSATZ|Gutschriftsbeleg)\s+(\d{2}
   });
 }
 
+// Vorgemerkte Kartenzahlungen aus dem letzten Import (Datum nach dem Importtag) werden durch die gebuchte Zeile ersetzt –
+// Finanzguru liefert sie dann oft mit anderem Empfänger, anderer ID und anderem Datum.
+{
+  const prev = state.meta && state.meta.finanzguruImport;
+  const pend = state.transactions.filter(t => t.imported && t.extId && !t.counterAccountId && (t.pending || (prev && t.date > prev)));
+  pend.forEach(t => {
+    const e = entries.find(x => x.accountId === t.accountId && x.amount === t.amount && x.extId !== t.extId && days(x.date, t.date) <= 10 && x.date <= t.date && !x.replacesPending);
+    if (!e) return;
+    e.replacesPending = t;
+    state.transactions = state.transactions.filter(x => x.id !== t.id);
+    report.skipped.push([t.date, acc(t.accountId).name, t.payee, t.amount / 100, 'vorgemerkt → ersetzt durch ' + e.payee + ' ' + e.date]);
+  });
+}
+
 // ---------------------------------------------------------------- fällige Daueraufträge buchen
 { const pr = C.processRecurring(state, TODAY); report.recurringBooked = typeof pr === 'number' ? pr : (pr && pr.length) || 0; }
 
@@ -155,6 +170,8 @@ const finish = (e, idx, tx, how) => {
   }
   if (!tx.counterAccountId && !tx.nextMonth && C.nextMonthRuleFor(state, tx.payee, tx.date, tx.amount, tx.categoryId)) tx.nextMonth = true;
   if (!tx.recurringId) delete tx.recurringId;
+  if (tx.date > TODAY) tx.pending = true;
+  if (e.replacesPending && !tx.categoryId && !tx.counterAccountId) { tx.categoryId = e.replacesPending.categoryId || null; tx.tags = (e.replacesPending.tags || []).slice(); }
   state.transactions.push(tx);
   report.created.push(label(e).concat(how || (tx.categoryId ? 'Kategorie' : 'OHNE KATEGORIE'), tx.categoryId ? C.categoryPath(state, tx.categoryId) : ''));
 };
@@ -226,8 +243,8 @@ open.forEach(idx => {
 
   // über PayPal bezahlt: steht der Einkauf im PayPal-Konto, ist die Bank-/Kartenzeile die Aufladung (Umbuchung)
   if (fundedByPaypal(e)) {
-    const j = entries.findIndex((x, k) => !consumed.has(k) && x.accountId === paypal.id && x.amount === e.amount && days(x.date, e.date) <= 3);
-    const inState = state.transactions.find(t => !used[t.id] && t.accountId === paypal.id && !t.counterAccountId && t.amount === e.amount && days(t.date, e.date) <= 3 &&
+    const j = entries.findIndex((x, k) => !consumed.has(k) && x.accountId === paypal.id && x.amount === e.amount && days(x.date, e.date) <= 7);
+    const inState = state.transactions.find(t => !used[t.id] && t.accountId === paypal.id && !t.counterAccountId && t.amount === e.amount && days(t.date, e.date) <= 7 &&
       !state.transactions.some(u => u.counterAccountId === paypal.id && u.amount === e.amount && days(u.date, t.date) <= 3));
     if (j >= 0 || inState) {
       if (inState) used[inState.id] = true;
